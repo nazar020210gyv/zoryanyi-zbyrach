@@ -1,8 +1,12 @@
-// DANGEN MASTERS — версія 0.3
+// DANGEN MASTERS — версія 0.5
 // FR-1: головне меню з назвою, анімованим фоном і кнопкою START (клік / Enter).
 // FR-2: герой — біг, стрибок, стрільба з анімаціями, частинками і звуками.
 // FR-3: бос Professor Quark — шкала здоров'я, атаки: колби-бомби з кислотою, лазер, атоми-дрони.
 // FR-4: здоров'я героя (5 HP), невразливість після удару, GAME OVER з RETRY.
+// FR-5: фінальний бос DANGEN — тіньовий ривок, ланцюг-батіг, вогняні стовпи; 2-га фаза — віяло вогню.
+// FR-6: заставка ROUND 2 після Professor Quark, екран VICTORY після DANGEN.
+// FR-7: пауза (P / Esc) і вимкнення звуку (M).
+// FR-8: рекорд — найкращий час — у localStorage.
 
 (() => {
   'use strict';
@@ -25,6 +29,8 @@
     bulletSpeed: 760,     // пікс/с
     fireCooldown: 0.16,   // с між пострілами
     quarkHp: 70,
+    dangenHp: 110,
+    round2Heal: 2,        // скільки HP герой відновлює перед фінальним боєм
     flaskGravity: 900,    // пікс/с² — для колб
     maxFrameTime: 0.05,   // с — обмеження кроку, якщо вкладка «заснула»
   };
@@ -122,6 +128,14 @@
       explode: () => { noise({ dur: 0.9, vol: 0.8, freq: 700 }); tone({ freq: 120, to: 30, dur: 0.9, type: 'sine', vol: 0.6 }); },
       win: () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone({ freq: f, dur: 0.25, type: 'triangle', vol: 0.35 }), i * 140)),
       lose: () => [392, 330, 262, 196].forEach((f, i) => setTimeout(() => tone({ freq: f, dur: 0.3, type: 'sawtooth', vol: 0.2 }), i * 180)),
+      roar: () => { tone({ freq: 110, to: 45, dur: 1.0, type: 'sawtooth', vol: 0.45 }); noise({ dur: 0.9, vol: 0.5, freq: 400 }); },
+      dash: () => noise({ dur: 0.35, vol: 0.5, freq: 2600 }),
+      whip: () => { noise({ dur: 0.08, vol: 0.7, freq: 5000 }); tone({ freq: 1800, to: 400, dur: 0.1, type: 'square', vol: 0.25 }); },
+      warn: () => tone({ freq: 440, to: 440, dur: 0.12, type: 'square', vol: 0.15 }),
+      fire: () => { noise({ dur: 0.5, vol: 0.55, freq: 900 }); tone({ freq: 160, to: 70, dur: 0.4, type: 'sawtooth', vol: 0.3 }); },
+      pause: () => tone({ freq: 660, to: 330, dur: 0.12, type: 'triangle', vol: 0.3 }),
+      get muted() { return muted; },
+      toggleMute() { muted = !muted; return muted; },
     };
   })();
 
@@ -325,6 +339,79 @@
     }
   }
 
+  // Арена DANGEN: червоний туман, ланцюги зі стелі, факели і тріщини з лавою в підлозі.
+  function drawDungeonProps(time) {
+    const fog = ctx.createLinearGradient(0, 0, 0, GROUND);
+    fog.addColorStop(0, 'rgba(60, 0, 10, 0.45)');
+    fog.addColorStop(1, 'rgba(140, 20, 20, 0.35)');
+    ctx.fillStyle = fog;
+    ctx.fillRect(0, 0, W, GROUND);
+
+    // Ланцюги, що звисають і хитаються.
+    ctx.strokeStyle = '#3a2a2a';
+    ctx.lineWidth = 3;
+    for (const [x, len] of [[180, 120], [330, 80], [610, 140], [780, 95]]) {
+      const sway = Math.sin(time * 1.5 + x) * 6;
+      for (let i = 0; i < len; i += 12) {
+        ctx.beginPath();
+        ctx.ellipse(x + (sway * i) / len, i + 6, 4, 6, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Факели на колонах.
+    for (const x of [62, 902]) {
+      ctx.fillStyle = '#4a3320';
+      ctx.fillRect(x - 5, 232, 10, 26);
+      const flick = 1 + Math.sin(time * 20 + x) * 0.15 + rand(-0.05, 0.05);
+      const glow = ctx.createRadialGradient(x, 222, 2, x, 222, 70 * flick);
+      glow.addColorStop(0, 'rgba(255, 170, 60, 0.55)');
+      glow.addColorStop(1, 'rgba(255, 90, 20, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(x - 80, 150, 160, 150);
+      ctx.fillStyle = '#ffcf5a';
+      ctx.beginPath();
+      ctx.moveTo(x - 8, 232);
+      ctx.quadraticCurveTo(x, 200 - 10 * flick, x + 8, 232);
+      ctx.fill();
+      ctx.fillStyle = '#ff6b3d';
+      ctx.beginPath();
+      ctx.moveTo(x - 4, 232);
+      ctx.quadraticCurveTo(x, 214 - 6 * flick, x + 4, 232);
+      ctx.fill();
+    }
+
+    // Тріщини з лавою.
+    ctx.strokeStyle = `rgba(255, 90, 30, ${0.5 + Math.sin(time * 3) * 0.2})`;
+    ctx.lineWidth = 2;
+    for (const [x, dir] of [[140, 1], [470, -1], [820, 1]]) {
+      ctx.beginPath();
+      ctx.moveTo(x, GROUND + 4);
+      ctx.lineTo(x + 18 * dir, GROUND + 20);
+      ctx.lineTo(x + 8 * dir, GROUND + 34);
+      ctx.lineTo(x + 30 * dir, GROUND + 52);
+      ctx.stroke();
+    }
+  }
+
+  // ============================================================
+  //  Рекорд (FR-8): зберігаємо найкращий час у localStorage
+  // ============================================================
+  const BEST_KEY = 'dangenMasters.bestTime';
+
+  function loadBest() {
+    try {
+      const v = parseFloat(localStorage.getItem(BEST_KEY));
+      return Number.isFinite(v) && v > 0 ? v : null;
+    } catch (e) {
+      return null; // приватний режим / заблоковане сховище — гра працює і без рекорду
+    }
+  }
+
+  function saveBest(sec) {
+    try { localStorage.setItem(BEST_KEY, String(sec)); } catch (e) { /* ігноруємо */ }
+  }
+
   // ============================================================
   //  Стан гри
   // ============================================================
@@ -338,7 +425,13 @@
     flasks: [],         // колби Professor Quark
     puddles: [],        // калюжі кислоти
     atoms: [],          // атоми-дрони
-    endTimer: 0,        // пауза між перемогою/поразкою і екраном результату
+    pillars: [],        // вогняні стовпи DANGEN
+    fireballs: [],      // вогняні кулі DANGEN (2-га фаза)
+    endTimer: 0,        // пауза між перемогою/поразкою і наступним екраном
+    round: 1,           // 1 — Professor Quark, 2 — DANGEN
+    paused: false,
+    bestTime: loadBest(),
+    newRecord: false,
   };
 
   function createHero() {
@@ -358,6 +451,7 @@
 
   function createQuark() {
     return {
+      kind: 'quark',
       name: 'PROFESSOR QUARK',
       x: 720, y: -160, w: 96, h: 130,
       baseY: -160, targetX: 720, targetY: QUARK_FLY_Y,
@@ -367,20 +461,69 @@
     };
   }
 
-  function startFight() {
-    Sound.unlock();
-    Sound.click();
-    game.scene = 'fight';
-    game.fightTime = 0;
-    game.endTimer = 0;
-    game.hero = createHero();
-    game.boss = createQuark();
+  function createDangen() {
+    return {
+      kind: 'dangen',
+      name: 'DANGEN',
+      x: 760, y: GROUND - 150, w: 92, h: 150,
+      hp: CONFIG.dangenHp, maxHp: CONFIG.dangenHp, hpShown: CONFIG.dangenHp,
+      state: 'intro', timer: 2.2, attackIndex: 0, phase: 1,
+      facing: -1, vx: 0, dashTarget: 0, ghosts: [], whip: null,
+      flash: 0, t: 0, dead: false,
+    };
+  }
+
+  function clearHazards() {
     game.bullets = [];
     game.flasks = [];
     game.puddles = [];
     game.atoms = [];
+    game.pillars = [];
+    game.fireballs = [];
+  }
+
+  function startFight() {
+    Sound.unlock();
+    Sound.click();
+    game.scene = 'fight';
+    game.round = 1;
+    game.paused = false;
+    game.newRecord = false;
+    game.fightTime = 0;
+    game.endTimer = 0;
+    game.hero = createHero();
+    game.boss = createQuark();
+    clearHazards();
     particles.length = 0;
     floaters.length = 0;
+  }
+
+  // FR-6: після перемоги над Professor Quark — раунд 2 з DANGEN.
+  function startRound2() {
+    game.round = 2;
+    game.endTimer = 0;
+    clearHazards();
+    const hero = game.hero;
+    hero.hp = Math.min(CONFIG.heroMaxHp, hero.hp + CONFIG.round2Heal);
+    hero.invuln = 2.5;           // безпечний старт раунду
+    hero.x = 160;
+    hero.knock = 0;
+    floatText(hero.x + hero.w / 2, hero.y - 20, `+${CONFIG.round2Heal} HP`, '#7dff9a');
+    game.boss = createDangen();
+    Sound.roar();
+    addShake(10);
+  }
+
+  // FR-6, FR-8: перемога над DANGEN — фіксуємо час і рекорд.
+  function finishVictory() {
+    game.scene = 'win';
+    const time = game.fightTime;
+    if (game.bestTime === null || time < game.bestTime) {
+      game.bestTime = time;
+      game.newRecord = true;
+      saveBest(time);
+    }
+    Sound.win();
   }
 
   function goToMenu() {
@@ -420,6 +563,8 @@
     jump: ['Space', 'KeyW', 'ArrowUp'],
     shoot: ['KeyJ', 'KeyX'],
     start: ['Enter', 'NumpadEnter'],
+    pause: ['KeyP', 'Escape'],
+    mute: ['KeyM'],
   };
   const GAME_KEYS = new Set(Object.values(KEYS).flat());
   const pressed = new Set();
@@ -432,7 +577,19 @@
     e.preventDefault();
     Sound.unlock();
     pressed.add(e.code);
+    if (e.repeat) return; // утримання клавіші не повторює одноразові дії
     if (KEYS.start.includes(e.code) && game.scene !== 'fight') startFight();
+    // FR-7: пауза лише під час бою.
+    if (KEYS.pause.includes(e.code) && game.scene === 'fight') {
+      game.paused = !game.paused;
+      Sound.pause();
+      if (game.paused) mouse.down = false;
+    }
+    // FR-7: звук.
+    if (KEYS.mute.includes(e.code)) {
+      Sound.toggleMute();
+      floatText(W - 70, 70, Sound.muted ? 'SOUND OFF' : 'SOUND ON', '#e4d9ff');
+    }
   });
   window.addEventListener('keyup', (e) => pressed.delete(e.code));
   window.addEventListener('blur', () => { pressed.clear(); mouse.down = false; });
@@ -643,17 +800,163 @@
     }
   }
 
+  // ============================================================
+  //  DANGEN (FR-5): фінальний бос, ходить по землі, 2 фази
+  // ============================================================
+  const phaseSpeed = (b) => (b.phase === 2 ? 0.7 : 1); // у 2-й фазі паузи коротші
+
+  function dangenAttacks(b) {
+    return b.phase === 2 ? ['dash', 'fireballs', 'whip', 'pillars', 'fireballs'] : ['dash', 'whip', 'pillars'];
+  }
+
+  function startDangenAttack(b) {
+    const list = dangenAttacks(b);
+    const kind = list[b.attackIndex % list.length];
+    b.attackIndex += 1;
+    const hero = game.hero;
+    b.facing = hero.x + hero.w / 2 < b.x + b.w / 2 ? -1 : 1;
+
+    if (kind === 'dash') {
+      // Тіньовий ривок через усю арену — перестрибнути.
+      b.state = 'dashWarn';
+      b.timer = 0.6 * phaseSpeed(b);
+      b.dashTarget = b.facing === -1 ? 30 : W - b.w - 30;
+      Sound.warn();
+    } else if (kind === 'whip') {
+      b.state = 'whipWarn';
+      b.timer = 0.5 * phaseSpeed(b);
+      b.whip = { dir: b.facing, active: false };
+      Sound.warn();
+    } else if (kind === 'pillars') {
+      // Вогняні стовпи: випадкові місця + (у 2-й фазі) під героєм.
+      const count = b.phase === 2 ? 5 : 3;
+      const spots = [];
+      for (let i = 0; i < count; i++) spots.push(rand(40, W - 90));
+      if (b.phase === 2) spots[0] = clamp(hero.x + hero.w / 2 - 25, 0, W - 50);
+      for (const x of spots) game.pillars.push({ x, w: 50, warn: 0.85, fire: 0.6 });
+      b.state = 'pillars';
+      b.timer = 1.6;
+      Sound.warn();
+    } else {
+      // Віяло вогняних куль у бік героя (лише 2-га фаза).
+      const cx = b.x + b.w / 2;
+      const cy = b.y + 40;
+      const base = Math.atan2(hero.y + hero.h / 2 - cy, hero.x + hero.w / 2 - cx);
+      for (let i = -2; i <= 2; i++) {
+        const a = base + i * 0.22;
+        game.fireballs.push({ x: cx, y: cy, vx: Math.cos(a) * 330, vy: Math.sin(a) * 330, r: 11, life: 4 });
+      }
+      b.state = 'cast';
+      b.timer = 0.7;
+      Sound.fire();
+    }
+  }
+
+  // Хітбокс DANGEN: під час ривка бос пригинається, тож його можна перестрибнути.
+  const dangenBox = (b) => (b.state === 'dash'
+    ? { x: b.x + 8, y: GROUND - 105, w: b.w - 16, h: 105 }
+    : { x: b.x + 14, y: b.y + 10, w: b.w - 28, h: b.h - 10 });
+
+  // Зона удару батогом перед босом.
+  const whipBox = (b) => ({
+    x: b.whip.dir === 1 ? b.x + b.w : b.x - 230,
+    y: GROUND - 78, w: 230, h: 30,
+  });
+
+  function updateDangen(dt) {
+    const b = game.boss;
+    const hero = game.hero;
+    b.t += dt;
+    b.flash = Math.max(0, b.flash - dt);
+    b.hpShown += (b.hp - b.hpShown) * Math.min(1, dt * 3);
+    for (const g of b.ghosts) g.life -= dt;
+    b.ghosts = b.ghosts.filter((g) => g.life > 0);
+    if (b.dead) return;
+
+    if (b.state !== 'intro' && overlaps(hero, dangenBox(b))) hurtHero(b.x + b.w / 2);
+
+    b.timer -= dt;
+    switch (b.state) {
+      case 'intro':
+        if (b.timer <= 0) { b.state = 'idle'; b.timer = 0.8; }
+        break;
+      case 'idle': {
+        // Повільно крокує до героя, тримаючи дистанцію.
+        const dx = hero.x + hero.w / 2 - (b.x + b.w / 2);
+        b.facing = dx < 0 ? -1 : 1;
+        if (Math.abs(dx) > 170) b.x += Math.sign(dx) * (b.phase === 2 ? 120 : 80) * dt;
+        b.x = clamp(b.x, 0, W - b.w);
+        if (b.timer <= 0) startDangenAttack(b);
+        break;
+      }
+      case 'dashWarn':
+        if (b.timer <= 0) { b.state = 'dash'; Sound.dash(); addShake(5); }
+        break;
+      case 'dash': {
+        const dir = Math.sign(b.dashTarget - b.x);
+        b.x += dir * (b.phase === 2 ? 1100 : 900) * dt;
+        b.ghosts.push({ x: b.x, life: 0.25 });
+        if ((dir > 0 && b.x >= b.dashTarget) || (dir < 0 && b.x <= b.dashTarget) || dir === 0) {
+          b.x = b.dashTarget;
+          b.state = 'idle';
+          b.timer = 0.9 * phaseSpeed(b);
+          burst(b.x + b.w / 2, GROUND, { count: 16, colors: ['#5a2a6e', '#2a1030', '#ff5470'], speed: [80, 240], angle: -Math.PI / 2, spread: Math.PI, gravity: 500 });
+        }
+        break;
+      }
+      case 'whipWarn':
+        if (b.timer <= 0) { b.state = 'whip'; b.timer = 0.3; b.whip.active = true; Sound.whip(); addShake(4); }
+        break;
+      case 'whip':
+        if (overlaps(hero, whipBox(b))) hurtHero(b.x + b.w / 2);
+        if (b.timer <= 0) { b.whip = null; b.state = 'idle'; b.timer = 1.0 * phaseSpeed(b); }
+        break;
+      case 'pillars':
+      case 'cast':
+        if (b.timer <= 0) { b.state = 'idle'; b.timer = 1.0 * phaseSpeed(b); }
+        break;
+      case 'roar':
+        if (b.timer <= 0) { b.state = 'idle'; b.timer = 0.4; }
+        break;
+      default:
+        break;
+    }
+  }
+
+  function updateBoss(dt) {
+    if (game.boss.kind === 'quark') updateQuark(dt);
+    else updateDangen(dt);
+  }
+
+  const currentBossBox = (b) => (b.kind === 'quark' ? bossBox(b) : dangenBox(b));
+
   function damageBoss(b, x, y) {
     b.hp -= 1;
     b.flash = 0.07;
     burst(x, y, { count: 8, colors: ['#fff3b0', '#ffb347', '#ff6b3d'], speed: [80, 260], life: [0.15, 0.4], gravity: 600 });
     Sound.hit();
+
+    // FR-5: друга фаза DANGEN на половині здоров'я.
+    if (b.kind === 'dangen' && b.phase === 1 && b.hp > 0 && b.hp <= b.maxHp / 2) {
+      b.phase = 2;
+      b.state = 'roar';
+      b.timer = 1.0;
+      b.whip = null;
+      Sound.roar();
+      addShake(14);
+      floatText(b.x + b.w / 2, b.y - 20, 'ENRAGED!', '#ff5470');
+      burst(b.x + b.w / 2, b.y + 50, { count: 40, colors: ['#ff5470', '#ff9f43', '#2a1030'], speed: [120, 400], gravity: 300 });
+    }
+
     if (b.hp <= 0) {
       b.hp = 0;
       b.dead = true;
       b.laser = null;
+      b.whip = null;
       game.flasks = [];
       game.atoms = [];
+      game.pillars = [];
+      game.fireballs = [];
       game.endTimer = 2.0;
       Sound.explode();
       addShake(16);
@@ -689,7 +992,7 @@
         continue;
       }
 
-      if (!b.dead && b.state !== 'intro' && overlaps(bullet, bossBox(b))) {
+      if (!b.dead && b.state !== 'intro' && overlaps(bullet, currentBossBox(b))) {
         damageBoss(b, cx, cy);
         game.bullets.splice(i, 1);
         continue;
@@ -701,6 +1004,38 @@
 
   function updateHazards(dt) {
     const hero = game.hero;
+
+    // Вогняні стовпи DANGEN: спершу попередження, потім вогонь.
+    for (let i = game.pillars.length - 1; i >= 0; i--) {
+      const p = game.pillars[i];
+      if (p.warn > 0) {
+        p.warn -= dt;
+        if (p.warn <= 0) {
+          Sound.fire();
+          addShake(5);
+          burst(p.x + p.w / 2, GROUND, { count: 18, colors: ['#ffe066', '#ff9f43', '#ff3d1f'], speed: [150, 380], angle: -Math.PI / 2, spread: 0.6, gravity: 300 });
+        }
+        continue;
+      }
+      p.fire -= dt;
+      if (overlaps(hero, { x: p.x + 6, y: GROUND - 210, w: p.w - 12, h: 210 })) hurtHero(p.x + p.w / 2);
+      if (p.fire <= 0) game.pillars.splice(i, 1);
+    }
+
+    // Вогняні кулі летять прямо і зникають за ареною.
+    for (let i = game.fireballs.length - 1; i >= 0; i--) {
+      const f = game.fireballs[i];
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.life -= dt;
+      if (Math.random() < dt * 30) burst(f.x, f.y, { count: 1, colors: ['#ff9f43', '#ff3d1f'], speed: [10, 40], life: [0.2, 0.4], gravity: -60 });
+      if (overlaps(hero, circleBox(f))) {
+        hurtHero(f.x);
+        game.fireballs.splice(i, 1);
+        continue;
+      }
+      if (f.life <= 0 || f.x < -30 || f.x > W + 30 || f.y > GROUND) game.fireballs.splice(i, 1);
+    }
 
     // Колби летять по дузі; на підлозі розбиваються і лишають кислоту.
     for (let i = game.flasks.length - 1; i >= 0; i--) {
@@ -765,6 +1100,8 @@
   // ============================================================
   function update(dt) {
     game.time += dt;
+    // FR-7: на паузі бій повністю зупинений (лише анімація напису «PAUSED»).
+    if (game.scene === 'fight' && game.paused) return;
     updateEffects(dt);
 
     if (game.scene === 'menu') {
@@ -777,19 +1114,20 @@
 
     game.fightTime += dt;
     if (!game.hero.dead) updateHero(dt);
-    updateQuark(dt);
+    updateBoss(dt);
     updateBullets(dt);
     if (!game.boss.dead) updateHazards(dt);
 
-    // Після нокауту — коротка пауза, потім екран результату.
+    // Після нокауту — коротка пауза, потім наступний раунд або екран результату.
     if (game.endTimer > 0) {
       game.endTimer -= dt;
       if (game.endTimer <= 0) {
         if (game.hero.dead) {
           game.scene = 'gameover';
+        } else if (game.boss.kind === 'quark') {
+          startRound2();       // FR-6: після першого боса — DANGEN
         } else {
-          game.scene = 'win';
-          Sound.win();
+          finishVictory();     // FR-6, FR-8: перемога і рекорд
         }
       }
     }
@@ -1007,6 +1345,207 @@
     ctx.restore();
   }
 
+  // DANGEN: темний володар підземелля у рогатому шоломі з плащем і ланцюгом.
+  function drawDangenBody(b, x, alpha, white) {
+    const col = (c) => (white ? '#ffffff' : c);
+    const t = b.t;
+    const crouch = b.state === 'dash' || b.state === 'dashWarn' ? 26 : 0;
+    const top = GROUND - b.h + crouch;
+    const cx = x + b.w / 2;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(cx, top);
+    ctx.scale(b.facing, 1);
+    const enraged = b.phase === 2;
+
+    // Плащ, що майорить позаду.
+    ctx.fillStyle = col(enraged ? '#5a0d18' : '#3a0a14');
+    ctx.beginPath();
+    ctx.moveTo(-26, 40);
+    for (let i = 0; i <= 5; i++) {
+      ctx.lineTo(-30 - i * 6 + Math.sin(t * 5 + i) * 4, 40 + i * 20);
+    }
+    ctx.lineTo(10, 140 - crouch);
+    ctx.lineTo(10, 40);
+    ctx.closePath();
+    ctx.fill();
+
+    // Ноги в бронечоботах.
+    ctx.fillStyle = col('#1b1622');
+    ctx.fillRect(-22, 100, 16, 50 - crouch);
+    ctx.fillRect(6, 100, 16, 50 - crouch);
+    ctx.fillStyle = col('#3d3448');
+    ctx.fillRect(-24, 136 - crouch, 20, 14);
+    ctx.fillRect(4, 136 - crouch, 20, 14);
+
+    // Тулуб-кіраса з руною, що світиться.
+    const armor = ctx.createLinearGradient(-30, 0, 30, 0);
+    armor.addColorStop(0, col('#2a2433'));
+    armor.addColorStop(0.5, col('#5a5068'));
+    armor.addColorStop(1, col('#211c29'));
+    ctx.fillStyle = armor;
+    roundRect(-30, 38, 60, 66, 10);
+    ctx.fill();
+    ctx.strokeStyle = white ? '#ffffff' : `rgba(255, 60, 80, ${0.6 + Math.sin(t * 4) * 0.3})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-10, 56);
+    ctx.lineTo(0, 80);
+    ctx.lineTo(10, 56);
+    ctx.moveTo(0, 62);
+    ctx.lineTo(0, 92);
+    ctx.stroke();
+
+    // Наплічники з шипами.
+    ctx.fillStyle = col('#3d3448');
+    for (const sx of [-34, 34]) {
+      ctx.beginPath();
+      ctx.arc(sx, 44, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = col('#8c8fa6');
+      ctx.beginPath();
+      ctx.moveTo(sx - 5, 34);
+      ctx.lineTo(sx, 18);
+      ctx.lineTo(sx + 5, 34);
+      ctx.fill();
+      ctx.fillStyle = col('#3d3448');
+    }
+
+    // Рука з ланцюгом (у бік героя).
+    ctx.fillStyle = col('#2a2433');
+    ctx.fillRect(28, 52, 26, 14);
+    ctx.fillStyle = col('#5a5068');
+    ctx.beginPath();
+    ctx.arc(56, 60, 9, 0, Math.PI * 2);
+    ctx.fill();
+    if (!b.whip || !b.whip.active) {
+      ctx.strokeStyle = col('#9aa0b5');
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 6; i++) {
+        ctx.beginPath();
+        ctx.ellipse(58 + Math.sin(t * 3 + i) * 2, 70 + i * 8, 3, 5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Шолом з рогами і очима, що горять.
+    ctx.fillStyle = col('#2a2433');
+    ctx.beginPath();
+    ctx.arc(0, 22, 22, Math.PI, 0);
+    ctx.lineTo(22, 40);
+    ctx.lineTo(-22, 40);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = col('#d8cfc0');
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(s * 16, 10);
+      ctx.quadraticCurveTo(s * 40, 0, s * 34, -26);
+      ctx.quadraticCurveTo(s * 30, -4, s * 10, 18);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = '#120c18';
+    ctx.fillRect(-14, 22, 28, 7);
+    ctx.save();
+    ctx.shadowColor = '#ff2a4a';
+    ctx.shadowBlur = enraged ? 18 : 10;
+    ctx.fillStyle = enraged ? '#ff9f43' : '#ff2a4a';
+    ctx.fillRect(-11, 23, 8, 4);
+    ctx.fillRect(4, 23, 8, 4);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawDangen(b) {
+    if (b.dead && game.endTimer < 1.6) return;
+    // Тінь.
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(b.x + b.w / 2, GROUND + 3, 46, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Шлейф тіней під час ривка.
+    for (const g of b.ghosts) drawDangenBody(b, g.x, (g.life / 0.25) * 0.35, false);
+
+    // Попередження ривка: червоний відблиск під ногами.
+    if (b.state === 'dashWarn' && Math.floor(game.time * 14) % 2 === 0) {
+      ctx.fillStyle = 'rgba(255, 60, 90, 0.35)';
+      const from = Math.min(b.x, b.dashTarget);
+      ctx.fillRect(from, GROUND - 6, Math.abs(b.dashTarget - b.x) + b.w, 6);
+    }
+
+    // Ланцюг-батіг.
+    if (b.whip) {
+      const box = whipBox(b);
+      if (!b.whip.active) {
+        if (Math.floor(game.time * 14) % 2 === 0) {
+          ctx.strokeStyle = 'rgba(255, 90, 110, 0.9)';
+          ctx.setLineDash([10, 8]);
+          ctx.lineWidth = 2;
+          ctx.strokeRect(box.x, box.y, box.w, box.h);
+          ctx.setLineDash([]);
+        }
+      } else {
+        ctx.strokeStyle = '#c9cede';
+        ctx.lineWidth = 3;
+        const startX = b.whip.dir === 1 ? b.x + b.w : b.x;
+        for (let i = 0; i < 22; i++) {
+          const px = startX + b.whip.dir * i * 10.5;
+          const py = box.y + box.h / 2 + Math.sin(i * 0.9 + game.time * 40) * 6;
+          ctx.beginPath();
+          ctx.ellipse(px, py, 5, 3, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
+
+    drawDangenBody(b, b.x, 1, b.flash > 0);
+  }
+
+  function drawPillar(p) {
+    if (p.warn > 0) {
+      // Попередження: тріщина в підлозі світиться.
+      ctx.fillStyle = `rgba(255, 120, 40, ${0.35 + Math.sin(game.time * 25) * 0.25})`;
+      ctx.fillRect(p.x, GROUND - 6, p.w, 8);
+      return;
+    }
+    ctx.save();
+    const h = 210 * Math.min(1, (0.6 - p.fire) * 8 + 0.3);
+    const g = ctx.createLinearGradient(0, GROUND - h, 0, GROUND);
+    g.addColorStop(0, 'rgba(255, 220, 120, 0)');
+    g.addColorStop(0.3, '#ff9f43');
+    g.addColorStop(1, '#ff3d1f');
+    ctx.shadowColor = '#ff6b3d';
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(p.x, GROUND);
+    for (let i = 0; i <= 6; i++) {
+      ctx.lineTo(p.x + (p.w * i) / 6, GROUND - h + Math.sin(game.time * 30 + i * 2) * 10 * (i % 2));
+    }
+    ctx.lineTo(p.x + p.w, GROUND);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawFireball(f) {
+    ctx.save();
+    ctx.shadowColor = '#ff6b3d';
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = '#ff9f43';
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff3b0';
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, f.r * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   function drawLaser(b) {
     if (!b.laser) return;
     const { y, h, firing } = b.laser;
@@ -1209,10 +1748,20 @@
     ctx.fillStyle = '#ff5470';
     ctx.fillText('VS  DANGEN', W / 2 + 170, 500);
 
+    // FR-8: найкращий час.
+    if (game.bestTime !== null) {
+      ctx.fillStyle = '#ffe066';
+      ctx.font = 'bold 16px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`BEST TIME  ${formatTime(game.bestTime)}`, W / 2, 276);
+    }
+
     ctx.fillStyle = '#6f6390';
     ctx.font = '12px "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('P / Esc — pause   ·   M — sound', 12, H - 10);
     ctx.textAlign = 'right';
-    ctx.fillText('v0.3', W - 12, H - 10);
+    ctx.fillText('v0.5', W - 12, H - 10);
   }
 
   function drawHeart(x, y, s, filled) {
@@ -1265,17 +1814,49 @@
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(bx, by, (bw * b.hpShown) / b.maxHp, 16);
       const g = ctx.createLinearGradient(bx, 0, bx + bw, 0);
-      g.addColorStop(0, '#3ccf6b');
-      g.addColorStop(1, '#58e1ff');
+      if (b.kind === 'quark') {
+        g.addColorStop(0, '#3ccf6b');
+        g.addColorStop(1, '#58e1ff');
+      } else {
+        g.addColorStop(0, '#8a0f24');
+        g.addColorStop(1, b.phase === 2 ? '#ff9f43' : '#ff5470');
+      }
       ctx.fillStyle = g;
       ctx.fillRect(bx, by, (bw * b.hp) / b.maxHp, 16);
+      if (b.kind === 'dangen') {
+        // Позначка другої фази на 50 %.
+        ctx.fillStyle = '#ffe066';
+        ctx.fillRect(bx + bw / 2 - 1, by - 3, 2, 22);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = b.phase === 2 ? '#ff9f43' : '#b9a8e6';
+        ctx.font = 'bold 12px "Segoe UI", sans-serif';
+        ctx.fillText(b.phase === 2 ? 'PHASE 2' : 'PHASE 1', bx + bw, by - 6);
+      }
     }
 
-    // Таймер бою.
+    // Таймер бою і звук.
     ctx.textAlign = 'right';
     ctx.fillStyle = 'rgba(228, 217, 255, 0.8)';
     ctx.font = '18px Impact, "Arial Black", sans-serif';
     ctx.fillText(formatTime(game.fightTime), W - 18, 36);
+    ctx.font = '12px "Segoe UI", sans-serif';
+    ctx.fillStyle = Sound.muted ? '#ff5470' : 'rgba(228, 217, 255, 0.6)';
+    ctx.fillText(Sound.muted ? 'SOUND OFF (M)' : 'SOUND ON (M)', W - 18, 56);
+    ctx.fillStyle = 'rgba(228, 217, 255, 0.6)';
+    ctx.fillText(`ROUND ${game.round} / 2`, W - 18, 74);
+  }
+
+  // FR-7: екран паузи.
+  function drawPause() {
+    ctx.fillStyle = 'rgba(8, 4, 18, 0.6)';
+    ctx.fillRect(0, 0, W, H);
+    drawTitle('PAUSED', W / 2, 220 + Math.sin(game.time * 3) * 4, 84, ['#ffffff', '#d9c8ff', '#8a68c9'], 'rgba(176, 124, 255, 0.8)');
+    ctx.fillStyle = '#e4d9ff';
+    ctx.font = 'bold 18px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('P / Esc — resume    ·    M — sound on/off', W / 2, 300);
+    ctx.fillStyle = Sound.muted ? '#ff5470' : '#7dff9a';
+    ctx.fillText(Sound.muted ? 'SOUND OFF' : 'SOUND ON', W / 2, 334);
   }
 
   function formatTime(sec) {
@@ -1287,17 +1868,23 @@
   // Заставка на початку бою.
   function drawIntro(b) {
     if (b.state !== 'intro') return;
-    const p = 1 - b.timer / 2.0; // 0..1
+    const total = b.kind === 'quark' ? 2.0 : 2.2;
+    const p = 1 - b.timer / total; // 0..1
     const slide = Math.min(1, p * 3);
+    const quark = b.kind === 'quark';
     ctx.save();
     ctx.globalAlpha = Math.min(1, b.timer * 2);
-    ctx.fillStyle = 'rgba(8, 4, 18, 0.5)';
+    ctx.fillStyle = quark ? 'rgba(8, 4, 18, 0.5)' : 'rgba(30, 0, 8, 0.6)';
     ctx.fillRect(0, 190, W, 130);
-    ctx.fillStyle = '#58e1ff';
+    ctx.fillStyle = quark ? '#58e1ff' : '#ff9f43';
     ctx.font = 'bold 20px "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('ROUND 1', W / 2, 225);
-    drawTitle('PROFESSOR QUARK', W / 2 + (1 - slide) * -500, 272, 64, ['#e8feff', '#58e1ff', '#2f6fd0'], 'rgba(88, 225, 255, 0.8)');
+    ctx.fillText(quark ? 'ROUND 1' : 'ROUND 2  ·  FINAL BOSS', W / 2, 225);
+    if (quark) {
+      drawTitle('PROFESSOR QUARK', W / 2 + (1 - slide) * -500, 272, 64, ['#e8feff', '#58e1ff', '#2f6fd0'], 'rgba(88, 225, 255, 0.8)');
+    } else {
+      drawTitle('DANGEN', W / 2 + (1 - slide) * 500, 272, 78, ['#ffd0d6', '#ff5470', '#6a0a1c'], 'rgba(255, 40, 70, 0.9)');
+    }
     ctx.restore();
   }
 
@@ -1307,14 +1894,22 @@
     ctx.fillRect(0, 0, W, H);
     drawEffects();
     if (win) {
-      drawTitle('QUARK DEFEATED!', W / 2, 160, 76, ['#fff2b3', '#7dff9a', '#2a9d5a'], 'rgba(125, 255, 154, 0.7)');
-      ctx.fillStyle = '#e4d9ff';
-      ctx.font = 'bold 20px "Segoe UI", sans-serif';
+      drawTitle('VICTORY!', W / 2, 130, 100, ['#fff2b3', '#ffd36e', '#e0452b'], 'rgba(255, 200, 80, 0.8)');
+      ctx.fillStyle = '#d9c8ff';
+      ctx.font = 'bold 18px "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`TIME  ${formatTime(game.fightTime)}`, W / 2, 232);
-      ctx.fillStyle = '#ff5470';
-      ctx.font = 'bold 16px "Segoe UI", sans-serif';
-      ctx.fillText('DANGEN awaits in the next version...', W / 2, 270);
+      ctx.fillText('YOU ARE THE TRUE DANGEN MASTER', W / 2, 200);
+      ctx.fillStyle = '#e4d9ff';
+      ctx.font = 'bold 22px "Segoe UI", sans-serif';
+      ctx.fillText(`TIME  ${formatTime(game.fightTime)}`, W / 2, 246);
+      ctx.fillStyle = '#ffe066';
+      ctx.font = 'bold 18px "Segoe UI", sans-serif';
+      ctx.fillText(`BEST  ${formatTime(game.bestTime)}`, W / 2, 278);
+      if (game.newRecord && Math.floor(game.time * 3) % 2 === 0) {
+        ctx.fillStyle = '#7dff9a';
+        ctx.font = '22px Impact, "Arial Black", sans-serif';
+        ctx.fillText('NEW RECORD!', W / 2, 312);
+      }
     } else {
       drawTitle('GAME OVER', W / 2, 170, 96, ['#ffd0d6', '#ff5470', '#8a0f24'], 'rgba(255, 60, 90, 0.8)');
       const b = game.boss;
@@ -1334,13 +1929,18 @@
 
   function drawFightScene() {
     const b = game.boss;
-    drawLabProps(game.time);
+    if (b.kind === 'quark') drawLabProps(game.time);
+    else drawDungeonProps(game.time);
     for (const p of game.puddles) drawPuddle(p);
+    for (const p of game.pillars) if (p.warn > 0) drawPillar(p);
     drawLaser(b);
-    drawQuark(b);
+    if (b.kind === 'quark') drawQuark(b);
+    else drawDangen(b);
     drawHero(game.hero);
+    for (const p of game.pillars) if (p.warn <= 0) drawPillar(p);
     for (const f of game.flasks) drawFlask(f);
     for (const a of game.atoms) drawAtom(a);
+    for (const f of game.fireballs) drawFireball(f);
     drawBullets();
     drawEffects();
     drawHud();
@@ -1349,7 +1949,7 @@
 
   function render() {
     ctx.save();
-    if (shake > 0) ctx.translate(rand(-shake, shake), rand(-shake, shake));
+    if (shake > 0 && !game.paused) ctx.translate(rand(-shake, shake), rand(-shake, shake));
     drawBackground(game.time);
 
     if (game.scene === 'menu') {
@@ -1358,6 +1958,7 @@
       // Бій видно і під екранами результату.
       drawFightScene();
       if (game.scene === 'gameover' || game.scene === 'win') drawResult();
+      else if (game.paused) drawPause();
     }
     ctx.restore();
   }
@@ -1377,5 +1978,5 @@
   requestAnimationFrame(frame);
 
   // Доступ до стану для налагодження і тестів у консолі браузера.
-  window.dangen = { game, CONFIG, update, startFight, hurtHero, particles };
+  window.dangen = { game, CONFIG, update, startFight, startRound2, hurtHero, particles, Sound, BEST_KEY };
 })();
