@@ -350,11 +350,17 @@
     };
   }
 
+  // EXP-9 (виправлення бага): бос раніше літав на висоті y≈200, і снаряди героя,
+  // що стоїть на землі (лінія пострілу y≈436), пролітали під ним. Тепер висота
+  // польоту обчислюється так, щоб хітбокс боса завжди перетинав лінію пострілу.
+  const HERO_GUN_Y = GROUND - 56 + 24;      // y пострілу героя, що стоїть на землі
+  const QUARK_FLY_Y = HERO_GUN_Y - 108;     // низ хітбокса (y + 130) нижче лінії пострілу навіть з погойдуванням ±12
+
   function createQuark() {
     return {
       name: 'PROFESSOR QUARK',
       x: 720, y: -160, w: 96, h: 130,
-      baseY: -160, targetX: 720, targetY: 200,
+      baseY: -160, targetX: 720, targetY: QUARK_FLY_Y,
       hp: CONFIG.quarkHp, maxHp: CONFIG.quarkHp, hpShown: CONFIG.quarkHp,
       state: 'intro', timer: 2.0, attackIndex: 0, shots: 0,
       laser: null, flash: 0, t: 0, dead: false,
