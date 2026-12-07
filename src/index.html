@@ -4,10 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Зоряний збирач</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Заглушка етапу 4 (інфраструктура). Сама гра з'явиться у версії 0.1. -->
-  <h1>Зоряний збирач</h1>
-  <p>Гра в розробці. Перша робоча версія — 0.1.</p>
+  <main class="wrap">
+    <h1>Зоряний збирач</h1>
+    <!-- Ігрове поле: усе малюється в canvas з game.js -->
+    <canvas id="game" width="480" height="640" aria-label="Ігрове поле"></canvas>
+    <p class="hint">← → або A D — рух корабля. Ловіть зірки!</p>
+  </main>
+  <script src="game.js"></script>
 </body>
 </html>
